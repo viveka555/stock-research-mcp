@@ -1,20 +1,24 @@
+
 [project]
 name = "stock-research-mcp"
 version = "0.1.0"
-description = "Add your description here"
+description = "Stock Research MCP Server"
 readme = "README.md"
-authors = [
-    { name = "viveka555", email = "viveksurale777@gmail.com" }
-]
+
 requires-python = ">=3.13"
 dependencies = [
     "fastmcp>=4.2.6",
     "yfinance>=1.8.0",
+    "pandas>=2.0.0",
 ]
 
 [project.scripts]
-stock-research-mcp = "stock_research_mcp:main"
+stock-research-mcp = "stock_research.main:main"
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "stock_research"
+module-root = "src"
