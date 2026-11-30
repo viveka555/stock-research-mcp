@@ -62,6 +62,118 @@ def validate_stock_symbol(symbol: str) -> tuple[bool, str]:
             f"Unable to validate '{symbol}' with Yahoo Finance: {error}"
         )
 
+
+# ---------------------------------------------------------
+# HELPER: BUILD COMPANY INFORMATION
+# ---------------------------------------------------------
+
+def build_stock_info(symbol: str, info: dict) -> dict:
+    """
+    Format Yahoo Finance company information into a clean dictionary.
+    """
+
+    return {
+        "company_name": info.get("longName"),
+        "symbol": info.get("symbol") or symbol,
+        "current_price": (
+            info.get("currentPrice")
+            or info.get("regularMarketPrice")
+        ),
+        "previous_close": (
+            info.get("previousClose")
+            or info.get("regularMarketPreviousClose")
+        ),
+        "market_cap": info.get("marketCap"),
+        "sector": info.get("sector"),
+        "industry": info.get("industry"),
+        "currency": info.get("currency")
+    }
+
+
+# ---------------------------------------------------------
+# HELPER: CALCULATE TECHNICAL INDICATORS
+# ---------------------------------------------------------
+
+def build_technical_indicators(symbol: str, data: pd.DataFrame) -> dict:
+    """
+    Calculate technical indicators using an already-fetched
+    historical price DataFrame.
+    """
+
+    if data.empty:
+        return {"error": "No price data available."}
+
+    if "Close" not in data.columns:
+        return {"error": "Closing price data is unavailable."}
+
+    # Extract closing prices.
+    close = data["Close"]
+
+    # Simple Moving Averages.
+    data["SMA_20"] = close.rolling(window=20).mean()
+    data["SMA_50"] = close.rolling(window=50).mean()
+
+    # Exponential Moving Average.
+    data["EMA_20"] = close.ewm(
+        span=20,
+        adjust=False
+    ).mean()
+
+    # RSI calculation.
+    price_change = close.diff()
+
+    gains = price_change.clip(lower=0)
+    losses = -price_change.clip(upper=0)
+
+    average_gain = gains.rolling(window=14).mean()
+    average_loss = losses.rolling(window=14).mean()
+
+    relative_strength = average_gain / average_loss
+
+    data["RSI_14"] = 100 - (
+        100 / (1 + relative_strength)
+    )
+
+    # MACD calculation.
+    ema_12 = close.ewm(
+        span=12,
+        adjust=False
+    ).mean()
+
+    ema_26 = close.ewm(
+        span=26,
+        adjust=False
+    ).mean()
+
+    data["MACD"] = ema_12 - ema_26
+
+    data["MACD_signal"] = data["MACD"].ewm(
+        span=9,
+        adjust=False
+    ).mean()
+
+    data["MACD_histogram"] = (
+        data["MACD"] - data["MACD_signal"]
+    )
+
+    # Get the latest available trading record.
+    latest = data.iloc[-1]
+
+    return {
+        "symbol": symbol,
+        "latest_price": clean_value(latest["Close"]),
+        "SMA_20": clean_value(latest["SMA_20"]),
+        "SMA_50": clean_value(latest["SMA_50"]),
+        "EMA_20": clean_value(latest["EMA_20"]),
+        "RSI_14": clean_value(latest["RSI_14"]),
+        "MACD": clean_value(latest["MACD"]),
+        "MACD_signal": clean_value(latest["MACD_signal"]),
+        "MACD_histogram": clean_value(
+            latest["MACD_histogram"]
+        )
+    }
+
+
 # ---------------------------------------------------------
 # TOOL 1: GET STOCK INFORMATION
 # ---------------------------------------------------------
@@ -70,10 +182,9 @@ def validate_stock_symbol(symbol: str) -> tuple[bool, str]:
 def get_stock_info(symbol: str) -> dict:
     """
     Fetch basic company and stock information.
-
     Example: BEL.NS, TCS.NS, RELIANCE.NS
     """
-    symbol = symbol.strip().upper()
+
 
     is_valid, message = validate_stock_symbol(symbol)
 
@@ -84,25 +195,28 @@ def get_stock_info(symbol: str) -> dict:
         }
 
     try:
+        symbol = symbol.strip().upper()
+
         stock = yf.Ticker(symbol)
+
+        # Fetch company information.
         info = stock.info
 
-        return {
-            "company_name": info.get("longName"),
-            "symbol": info.get("symbol"),
-            "current_price": info.get("currentPrice")
-                or info.get("regularMarketPrice"),
-            "previous_close": info.get("previousClose")
-                or info.get("regularMarketPreviousClose"),
-            "market_cap": info.get("marketCap"),
-            "sector": info.get("sector"),
-            "industry": info.get("industry"),
-            "currency": info.get("currency")
-        }
+        if not info or not info.get("symbol"):
+            return {
+                "symbol": symbol,
+                "error": "Company information is unavailable."
+            }
+
+        # Reuse the shared formatting helper.
+        return build_stock_info(symbol, info)
 
     except Exception as error:
-        return {"error": str(error)}
-
+        return {
+            "symbol": symbol,
+            "error": str(error)
+        }
+    
 
 # ---------------------------------------------------------
 # TOOL 2: GET HISTORICAL STOCK DATA
@@ -283,15 +397,16 @@ def get_stock_news(symbol: str) -> dict:
 # TOOL 5: CALCULATE TECHNICAL INDICATORS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def calculate_technical_indicators(
     symbol: str,
     period: str = "6mo"
 ) -> dict:
     """
-    Calculate SMA, EMA, RSI and MACD using historical prices.
+    Calculate SMA, EMA, RSI and MACD.
     """
-    symbol = symbol.strip().upper()
+
 
     is_valid, message = validate_stock_symbol(symbol)
 
@@ -302,126 +417,120 @@ def calculate_technical_indicators(
         }
 
     try:
+        symbol = symbol.strip().upper()
+
         stock = yf.Ticker(symbol)
 
+        # Fetch historical data.
         data = stock.history(
             period=period,
             interval="1d"
         )
 
-        if data.empty:
-            return {"error": "No price data available."}
-
-        close = data["Close"]
-
-        # Simple Moving Averages
-        data["SMA_20"] = close.rolling(window=20).mean()
-        data["SMA_50"] = close.rolling(window=50).mean()
-
-        # Exponential Moving Average
-        data["EMA_20"] = close.ewm(
-            span=20,
-            adjust=False
-        ).mean()
-
-        # RSI calculation
-        price_change = close.diff()
-
-        gains = price_change.clip(lower=0)
-        losses = -price_change.clip(upper=0)
-
-        average_gain = gains.rolling(window=14).mean()
-        average_loss = losses.rolling(window=14).mean()
-
-        relative_strength = average_gain / average_loss
-
-        data["RSI_14"] = 100 - (
-            100 / (1 + relative_strength)
-        )
-
-        # MACD calculation
-        ema_12 = close.ewm(
-            span=12,
-            adjust=False
-        ).mean()
-
-        ema_26 = close.ewm(
-            span=26,
-            adjust=False
-        ).mean()
-
-        data["MACD"] = ema_12 - ema_26
-
-        data["MACD_signal"] = data["MACD"].ewm(
-            span=9,
-            adjust=False
-        ).mean()
-
-        data["MACD_histogram"] = (
-            data["MACD"] - data["MACD_signal"]
-        )
-
-        latest = data.iloc[-1]
-
-        return {
-            "symbol": symbol,
-            "latest_price": clean_value(latest["Close"]),
-            "SMA_20": clean_value(latest["SMA_20"]),
-            "SMA_50": clean_value(latest["SMA_50"]),
-            "EMA_20": clean_value(latest["EMA_20"]),
-            "RSI_14": clean_value(latest["RSI_14"]),
-            "MACD": clean_value(latest["MACD"]),
-            "MACD_signal": clean_value(latest["MACD_signal"]),
-            "MACD_histogram": clean_value(
-                latest["MACD_histogram"]
-            )
-        }
+        # Reuse the shared calculation helper.
+        return build_technical_indicators(symbol, data)
 
     except Exception as error:
-        return {"error": str(error)}
+        return {
+            "symbol": symbol,
+            "error": str(error)
+        }
 
 
 # ---------------------------------------------------------
 # TOOL 6: COMBINED STOCK ANALYSIS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def get_stock_analysis(symbol: str) -> dict:
     """
     Combine company information and technical indicators.
 
-    This tool provides data for research.
-    It does not generate guaranteed buy or sell signals.
+    Fetches company information and historical prices once
+    and reuses the retrieved data for both outputs.
     """
+
+    # Normalize the input symbol.
     symbol = symbol.strip().upper()
 
-    is_valid, message = validate_stock_symbol(symbol)
-
-    if not is_valid:
+    if not symbol:
         return {
             "symbol": symbol,
-            "error": message
+            "error": "Stock symbol cannot be empty."
         }
 
     try:
-        stock_information = get_stock_info(symbol)
+        # Create one Yahoo Finance ticker object.
+        stock = yf.Ticker(symbol)
 
-        technical_data = calculate_technical_indicators(
-            symbol=symbol,
-            period="6mo"
+        # -----------------------------------------
+        # FETCH 1: Historical price data
+        # -----------------------------------------
+
+        historical_data = stock.history(
+            period="6mo",
+            interval="1d"
         )
 
-        if "error" in stock_information:
-            return stock_information
+        # Historical data also acts as our symbol check.
+        if historical_data.empty:
+            return {
+                "symbol": symbol,
+                "error": (
+                    f"No price data found for '{symbol}'. "
+                    "Check the ticker symbol and exchange suffix."
+                )
+            }
+
+        # -----------------------------------------
+        # FETCH 2: Company information
+        # -----------------------------------------
+
+        stock_information = stock.info
+
+        if not stock_information or not stock_information.get("symbol"):
+            return {
+                "symbol": symbol,
+                "error": (
+                    "Historical prices are available, "
+                    "but company information could not be retrieved."
+                )
+            }
+
+        # -----------------------------------------
+        # PROCESS 1: Company information
+        # -----------------------------------------
+
+        company_data = build_stock_info(
+            symbol,
+            stock_information
+        )
+
+        # -----------------------------------------
+        # PROCESS 2: Technical indicators
+        # -----------------------------------------
+
+        technical_data = build_technical_indicators(
+            symbol,
+            historical_data
+        )
 
         if "error" in technical_data:
             return technical_data
 
+        # -----------------------------------------
+        # FINAL COMBINED RESPONSE
+        # -----------------------------------------
+
         return {
             "symbol": symbol,
-            "company_information": stock_information,
+            "company_information": company_data,
             "technical_indicators": technical_data
         }
 
     except Exception as error:
-        return {"error": str(error)}
+        return {
+            "symbol": symbol,
+            "error": str(error)
+        }
