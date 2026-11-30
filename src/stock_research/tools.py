@@ -174,6 +174,41 @@ def build_technical_indicators(
     }
 
 
+
+# ---------------------------------------------------------
+# HELPER 5: BUILD STANDARD ERROR RESPONSES
+# ---------------------------------------------------------
+
+def build_error_response(
+    symbol: str,
+    error_code: str,
+    message: str,
+    retryable: bool = False,
+) -> dict[str, Any]:
+    """
+    Build a consistent error response for MCP tools.
+
+    Args:
+        symbol: Stock ticker requested by the user.
+        error_code: Machine-readable error category.
+        message: Human-readable explanation.
+        retryable: Whether retrying the request may succeed.
+
+    Returns:
+        A dictionary containing standardized error details.
+    """
+
+    return {
+        "symbol": symbol,
+        "status": "error",
+        "error": {
+            "code": error_code,
+            "message": message,
+            "retryable": retryable,
+        },
+    }
+
+
 # ---------------------------------------------------------
 # TOOL 1: GET STOCK INFORMATION
 # ---------------------------------------------------------
@@ -186,351 +221,521 @@ def get_stock_info(symbol: str) -> dict[str, Any]:
     Examples: BEL.NS, TCS.NS, RELIANCE.NS
     """
 
+    # Normalize the ticker symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the input.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
+        # Create Yahoo Finance ticker.
         stock = yf.Ticker(symbol)
+
+        # Fetch company information.
         info = stock.info
 
+        # Check whether Yahoo returned valid information.
         if not isinstance(info, dict) or not info:
-            return {
-                "symbol": symbol,
-                "error": "Yahoo Finance returned no company information.",
-            }
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="Yahoo Finance returned no company information.",
+                retryable=False,
+            )
 
+        # Format company information.
         company_information = build_stock_info(symbol, info)
 
-        # No historical request is needed for this tool.
-        price_information = build_price_information(info, pd.DataFrame())
+        # Format available market price information.
+        price_information = build_price_information(
+            info,
+            pd.DataFrame(),
+        )
 
+        # Return successful response.
         return {
             "symbol": symbol,
+            "status": "success",
             "company_information": company_information,
             "price_information": price_information,
         }
 
     except Exception as error:
-        return {
-            "symbol": symbol,
-            "error": f"Unable to retrieve stock information: {error}",
-        }
+
+        # Handle unexpected Yahoo Finance or network errors.
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to retrieve stock information: {error}",
+            retryable=True,
+        )
+
 
 
 # ---------------------------------------------------------
 # TOOL 2: GET HISTORICAL STOCK DATA
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def get_historical_stock_data(
     symbol: str,
-    period: str = "1mo",
+    period: str = "1y",
     interval: str = "1d",
 ) -> dict[str, Any]:
     """
-    Fetch historical Open, High, Low, Close and Volume data.
+    Fetch historical stock market data.
 
-    Example: symbol='BEL.NS', period='1mo', interval='1d'
+    Examples:
+        BEL.NS, TCS.NS, RELIANCE.NS
     """
 
+    # Normalize the stock symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the symbol.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
+        # Create Yahoo Finance ticker.
         stock = yf.Ticker(symbol)
-        history = stock.history(period=period, interval=interval)
 
+        # Fetch historical market data.
+        history = stock.history(
+            period=period,
+            interval=interval,
+        )
+
+        # Handle empty historical data.
         if history.empty:
-            return {
-                "symbol": symbol,
-                "error": (
-                    "No historical data was returned. Check the symbol, "
-                    "period and interval."
-                ),
-            }
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="No historical stock data is available.",
+                retryable=False,
+            )
 
+        # Convert the DataFrame index into a regular column.
         history = history.reset_index()
-        records = []
 
-        for row in history.to_dict(orient="records"):
-            clean_row = {
-                key: clean_value(value)
-                for key, value in row.items()
-            }
-            records.append(clean_row)
+        # Convert historical records into JSON-friendly dictionaries.
+        historical_data = []
 
+        for record in history.to_dict(orient="records"):
+            cleaned_record = {}
+
+            for key, value in record.items():
+                cleaned_record[key] = clean_value(value)
+
+            historical_data.append(cleaned_record)
+
+        # Return successful response.
         return {
             "symbol": symbol,
+            "status": "success",
             "period": period,
             "interval": interval,
-            "total_records": len(records),
-            "historical_data": records,
+            "total_records": len(historical_data),
+            "historical_data": historical_data,
         }
 
     except Exception as error:
-        return {
-            "symbol": symbol,
-            "error": f"Unable to retrieve historical data: {error}",
-        }
+        # Handle Yahoo Finance or network errors.
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to retrieve historical data: {error}",
+            retryable=True,
+        )
+
 
 
 # ---------------------------------------------------------
 # TOOL 3: GET COMPANY FINANCIALS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def get_stock_financials(symbol: str) -> dict[str, Any]:
-    """Fetch the income statement, balance sheet and cash flow statement."""
+    """
+    Fetch income statement, balance sheet, and cash flow data.
+    """
 
+    # Normalize the stock symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the symbol.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
+        # Create Yahoo Finance ticker.
         stock = yf.Ticker(symbol)
 
+        # Fetch the three financial statements.
+        income_statement = stock.income_stmt
+        balance_sheet = stock.balance_sheet
+        cash_flow = stock.cashflow
+
+        # Store all statements in one dictionary.
         financial_statements = {
-            "income_statement": stock.income_stmt,
-            "balance_sheet": stock.balance_sheet,
-            "cash_flow": stock.cashflow,
+            "income_statement": income_statement,
+            "balance_sheet": balance_sheet,
+            "cash_flow": cash_flow,
         }
 
-        result = {}
+        formatted_financials = {}
 
-        for statement_name, dataframe in financial_statements.items():
+        # Process each financial statement.
+        for statement_name, statement_data in financial_statements.items():
+
+            # Handle unavailable statements.
+            if statement_data is None or statement_data.empty:
+                formatted_financials[statement_name] = []
+                continue
+
             statement_records = []
 
-            if dataframe is not None and not dataframe.empty:
-                for metric, row in dataframe.iterrows():
-                    metric_data = {"metric": str(metric)}
+            # Convert each metric into a dictionary.
+            for metric_name, row in statement_data.iterrows():
 
-                    for date, value in row.items():
-                        date_label = pd.Timestamp(date).date().isoformat()
-                        metric_data[date_label] = clean_value(value)
+                metric_record = {
+                    "metric": metric_name,
+                    "values": {},
+                }
 
-                    statement_records.append(metric_data)
+                # Store values for each reporting date.
+                for date, value in row.items():
+                    metric_record["values"][str(date)] = clean_value(value)
 
-            result[statement_name] = statement_records
+                statement_records.append(metric_record)
 
+            formatted_financials[statement_name] = statement_records
+
+        # Check whether all three statements are unavailable.
+        if not any(formatted_financials.values()):
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="No financial statements are available.",
+                retryable=False,
+            )
+
+        # Return successful response.
         return {
             "symbol": symbol,
-            "financials": result,
+            "status": "success",
+            "financials": formatted_financials,
         }
 
     except Exception as error:
-        return {
-            "symbol": symbol,
-            "error": f"Unable to retrieve financial statements: {error}",
-        }
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to retrieve financial statements: {error}",
+            retryable=True,
+        )
+
 
 
 # ---------------------------------------------------------
 # TOOL 4: GET STOCK NEWS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def get_stock_news(symbol: str) -> dict[str, Any]:
-    """Fetch up to 10 recent news items associated with a stock."""
+    """
+    Fetch recent news articles for a stock.
+    """
 
+    # Normalize the stock symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the symbol.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
+        # Create Yahoo Finance ticker.
         stock = yf.Ticker(symbol)
+
+        # Fetch news articles.
         news_items = stock.news or []
+
+        # Handle unavailable news.
+        if not news_items:
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="No stock news is currently available.",
+                retryable=False,
+            )
 
         formatted_news = []
 
-        for item in news_items[:10]:
-            if not isinstance(item, dict):
-                continue
+        # Process each news article.
+        for item in news_items:
 
+            # Some Yahoo Finance responses contain a nested content object.
             content = item.get("content", item)
 
-            if not isinstance(content, dict):
-                continue
+            # Extract publisher information.
+            provider = content.get("provider", {})
 
-            provider = content.get("provider")
-            if isinstance(provider, dict):
-                publisher = provider.get("displayName")
-            else:
-                publisher = content.get("publisher") or provider
+            # Extract article URL.
+            canonical_url = content.get("canonicalUrl", {})
+            article_url = canonical_url.get("url")
 
-            canonical_url = content.get("canonicalUrl")
-            if isinstance(canonical_url, dict):
-                link = canonical_url.get("url")
-            else:
-                link = content.get("link") or canonical_url
+            # Fall back to the older link field if necessary.
+            if not article_url:
+                article_url = content.get("link")
 
-            formatted_news.append(
-                {
-                    "title": content.get("title"),
-                    "publisher": publisher,
-                    "link": link,
-                    "published": (
-                        content.get("pubDate")
-                        or content.get("providerPublishTime")
-                    ),
-                }
-            )
+            # Build a clean article record.
+            formatted_news.append({
+                "title": content.get("title"),
+                "publisher": provider.get("displayName"),
+                "published": content.get("pubDate")
+                or content.get("displayTime"),
+                "link": article_url,
+            })
 
+        # Return successful response.
         return {
             "symbol": symbol,
+            "status": "success",
             "total_news": len(formatted_news),
             "news": formatted_news,
         }
 
     except Exception as error:
-        return {
-            "symbol": symbol,
-            "error": f"Unable to retrieve stock news: {error}",
-        }
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to retrieve stock news: {error}",
+            retryable=True,
+        )
 
 
 # ---------------------------------------------------------
 # TOOL 5: CALCULATE TECHNICAL INDICATORS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def calculate_technical_indicators(
     symbol: str,
     period: str = "6mo",
 ) -> dict[str, Any]:
-    """Calculate SMA, EMA, RSI and MACD from daily historical prices."""
+    """
+    Calculate SMA, EMA, RSI and MACD for a stock.
+    """
 
+    # Normalize the stock symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the symbol.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
+        # Create Yahoo Finance ticker.
         stock = yf.Ticker(symbol)
-        data = stock.history(period=period, interval="1d")
 
-        return build_technical_indicators(symbol, data)
+        # Fetch historical daily price data.
+        data = stock.history(
+            period=period,
+            interval="1d",
+        )
 
-    except Exception as error:
+        # Handle unavailable historical data.
+        if data.empty:
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="No historical price data is available.",
+                retryable=False,
+            )
+
+        # Reuse the existing indicator calculation helper.
+        result = build_technical_indicators(symbol, data)
+
+        # Handle calculation errors from the helper.
+        if "error" in result:
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message=result["error"],
+                retryable=False,
+            )
+
+        # Return calculated indicators.
         return {
-            "symbol": symbol,
-            "error": f"Unable to calculate technical indicators: {error}",
+            **result,
+            "status": "success",
         }
 
+    except Exception as error:
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to calculate technical indicators: {error}",
+            retryable=True,
+        )
 
 # ---------------------------------------------------------
 # TOOL 6: COMBINED STOCK ANALYSIS
 # ---------------------------------------------------------
 
+
 @mcp.tool
 def get_stock_analysis(symbol: str) -> dict[str, Any]:
     """
-    Return company information, technical indicators and price information.
-
-    Historical prices are fetched once and reused for both the latest
-    historical close and the technical indicators.
+    Fetch combined company information, price information,
+    and technical indicators using shared historical data.
     """
 
+    # Normalize the stock symbol.
     symbol = symbol.strip().upper()
 
+    # Validate the symbol.
     if not symbol:
-        return {"symbol": symbol, "error": "Stock symbol cannot be empty."}
+        return build_error_response(
+            symbol=symbol,
+            error_code="INVALID_INPUT",
+            message="Stock symbol cannot be empty.",
+            retryable=False,
+        )
 
     try:
-        # Create one ticker object for this analysis request.
+        # Create one Yahoo Finance ticker object.
         stock = yf.Ticker(symbol)
 
-        # FETCH 1: Historical prices.
+        # -----------------------------------------
+        # STEP 1: FETCH HISTORICAL PRICE DATA
+        # -----------------------------------------
+
         historical_data = stock.history(
             period="6mo",
             interval="1d",
         )
 
+        # Historical data is essential for this analysis.
         if historical_data.empty:
-            return {
-                "symbol": symbol,
-                "error": (
-                    f"No historical price data was returned for '{symbol}'. "
-                    "Check the ticker symbol and exchange suffix."
-                ),
-            }
-
-        # FETCH 2: Company information.
-        # Initialize the variable BEFORE the try block. This guarantees
-        # it always exists, even if Yahoo's company-info request fails.
-        stock_information: dict[str, Any] = {}
-        company_information_error = None
-
-        try:
-            fetched_information = stock.info
-
-            if isinstance(fetched_information, dict):
-                stock_information = fetched_information
-
-            if not stock_information:
-                company_information_error = (
-                    "Yahoo Finance returned no company information."
-                )
-
-        except Exception as info_error:
-            # Keep going: historical prices may still support technical data.
-            company_information_error = (
-                f"Company information could not be retrieved: {info_error}"
+            return build_error_response(
+                symbol=symbol,
+                error_code="DATA_UNAVAILABLE",
+                message="No historical price data is available.",
+                retryable=False,
             )
 
-        # PROCESS 1: Format company information.
-        if stock_information:
-            company_data = build_stock_info(symbol, stock_information)
-        else:
-            company_data = {
-                "symbol": symbol,
-                "error": company_information_error,
-            }
+        # -----------------------------------------
+        # STEP 2: FETCH COMPANY INFORMATION
+        # -----------------------------------------
 
-        # PROCESS 2: Calculate indicators using the SAME historical data.
-        technical_data = build_technical_indicators(
+        warnings = []
+        stock_information = {}
+
+        try:
+            stock_information = stock.info
+
+            if not isinstance(stock_information, dict):
+                stock_information = {}
+
+            if not stock_information:
+                warnings.append(
+                    "Company information is unavailable."
+                )
+
+        except Exception as error:
+            warnings.append(
+                f"Company information could not be retrieved: {error}"
+            )
+
+        # -----------------------------------------
+        # STEP 3: BUILD COMPANY INFORMATION
+        # -----------------------------------------
+
+        company_information = build_stock_info(
             symbol,
-            historical_data,
+            stock_information,
         )
 
-        if "error" in technical_data:
-            return {
-                "symbol": symbol,
-                "error": technical_data["error"],
-            }
+        # -----------------------------------------
+        # STEP 4: BUILD PRICE INFORMATION
+        # -----------------------------------------
 
-        # PROCESS 3: Build standardized price fields.
-        # stock_information has already been initialized and populated above.
         price_information = build_price_information(
             stock_information,
             historical_data,
         )
 
-        # Timestamp indicates when this server assembled the response.
-        retrieved_at = datetime.now(timezone.utc).isoformat()
+        # -----------------------------------------
+        # STEP 5: CALCULATE TECHNICAL INDICATORS
+        # -----------------------------------------
 
-        response = {
-            "symbol": symbol,
-            "company_information": company_data,
-            "price_information": price_information,
-            "technical_indicators": technical_data,
-            "retrieved_at_utc": retrieved_at,
-        }
+        technical_indicators = build_technical_indicators(
+            symbol,
+            historical_data,
+        )
 
-        # Make partial data retrieval explicit instead of discarding
-        # valid historical prices and indicators.
-        if company_information_error:
-            response["warnings"] = [company_information_error]
+        # Handle indicator calculation errors.
+        if "error" in technical_indicators:
+            return build_error_response(
+                symbol=symbol,
+                error_code="CALCULATION_FAILED",
+                message=technical_indicators["error"],
+                retryable=False,
+            )
 
-        return response
+        # -----------------------------------------
+        # STEP 6: BUILD FINAL RESPONSE
+        # -----------------------------------------
 
-    except Exception as error:
         return {
             "symbol": symbol,
-            "error": f"Unable to complete stock analysis: {error}",
+            "status": "success",
+            "company_information": company_information,
+            "price_information": price_information,
+            "technical_indicators": technical_indicators,
+            "retrieved_at_utc": datetime.now(
+                timezone.utc
+            ).isoformat(),
+            "warnings": warnings,
         }
+
+    except Exception as error:
+        return build_error_response(
+            symbol=symbol,
+            error_code="DATA_FETCH_FAILED",
+            message=f"Unable to perform stock analysis: {error}",
+            retryable=True,
+        )
+

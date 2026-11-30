@@ -54,10 +54,12 @@ class TestGetStockAnalysis(unittest.TestCase):
         self.assertEqual(result["symbol"], "BEL.NS")
 
         # Company information should report its own failure.
-        self.assertIn("error", result["company_information"])
-        self.assertIn(
-            "Simulated company information failure",
-            result["company_information"]["error"],
+        self.assertTrue(result["warnings"])
+
+        self.assertTrue(
+            any(
+                "Simulated company information failure" in warning
+                for warning in result["warnings"] )
         )
 
         # Technical indicators should still be calculated.
