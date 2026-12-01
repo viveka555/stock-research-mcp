@@ -4,7 +4,16 @@ __pycache__/
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
 
 # Virtual environments
-.venv
+.venv/
+
+# RAG documents and vector database
+data/raw/
+data/chroma_db/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
