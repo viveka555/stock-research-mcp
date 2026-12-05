@@ -6,7 +6,9 @@ from typing import Any
 import pandas as pd
 import yfinance as yf
 
-from stock_research.server import mcp
+from stock_research.mcp_instance import mcp
+
+
 
 
 # ---------------------------------------------------------
@@ -739,3 +741,104 @@ def get_stock_analysis(symbol: str) -> dict[str, Any]:
             retryable=True,
         )
 
+
+# ---------------------------------------------------------
+# TOOL 7: SEARCH FINANCIAL RECORDS USING FINANCIAL RAG
+# ---------------------------------------------------------
+
+@mcp.tool
+def search_financial_records(
+    query: str,
+    top_k: int = 5,
+    company: str | None = None,
+    fiscal_year: str | None = None,
+    reporting_scope: str | None = None,
+    metric: str | None = None,
+) -> dict[str, Any]:
+    """
+    Search annual-report financial records using semantic retrieval.
+
+    Examples:
+        - What was BHEL's current ratio in FY 2025-26?
+        - Show BHEL's Power Segment revenue.
+        - What were BHEL's trade receivable days?
+
+    Optional filters:
+        company, fiscal_year, reporting_scope, metric
+    """
+
+    try:
+        # Normalize optional filters.
+        # Empty strings and placeholder values become None.
+        optional_filters = {
+            "company": company,
+            "fiscal_year": fiscal_year,
+            "reporting_scope": reporting_scope,
+            "metric": metric,
+        }
+
+        for filter_name, filter_value in optional_filters.items():
+            if isinstance(filter_value, str):
+                cleaned_value = filter_value.strip()
+
+                if cleaned_value.lower() in {
+                    "", "leave empty", "null", "none"
+                }:
+                    optional_filters[filter_name] = None
+                else:
+                    optional_filters[filter_name] = cleaned_value
+
+        # Update individual filter variables.
+        company = optional_filters["company"]
+        fiscal_year = optional_filters["fiscal_year"]
+        reporting_scope = optional_filters["reporting_scope"]
+        metric = optional_filters["metric"]
+
+        # Load the financial retriever only when this tool is called.
+        from stock_research.rag.financial_retriever import (
+            retrieve_financial_records,
+        )
+
+        # Call the existing financial RAG retrieval pipeline.
+        records = retrieve_financial_records(
+            query=query,
+            top_k=top_k,
+            company=company,
+            fiscal_year=fiscal_year,
+            reporting_scope=reporting_scope,
+            metric=metric,
+        )
+
+        # Return retrieved records with source metadata.
+        return {
+            "status": "success",
+            "query": query,
+            "filters": {
+                "company": company,
+                "fiscal_year": fiscal_year,
+                "reporting_scope": reporting_scope,
+                "metric": metric,
+            },
+            "total_records": len(records),
+            "records": records,
+        }
+
+    except ValueError as error:
+        return {
+            "status": "error",
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": str(error),
+                "retryable": False,
+            },
+        }
+
+    except Exception as error:
+        return {
+            "status": "error",
+            "error": {
+                "code": "FINANCIAL_RETRIEVAL_FAILED",
+                "message": str(error),
+                "retryable": True,
+            },
+        }

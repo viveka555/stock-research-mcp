@@ -1,5 +1,8 @@
+from stock_research.mcp_instance import mcp
 
-from fastmcp import FastMCP
+# Import tools to register them with the shared MCP instance.
+import stock_research.tools  # noqa: E402, F401
 
-# Create the central MCP server.
-mcp = FastMCP(name="Stock Research Server")
+
+if __name__ == "__main__":
+    mcp.run()
