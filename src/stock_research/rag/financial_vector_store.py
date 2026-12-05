@@ -152,6 +152,8 @@ def prepare_financial_metadata(
         "section": record["section"],
         "subsection": record.get("subsection") or "",
         "metric": record["metric"],
+        # Store a normalized metric for case-insensitive filtering.
+        "metric_normalized": record["metric"].strip().casefold(),
         "unit_raw": record["unit_raw"],
         "unit_normalized": record["unit_normalized"],
         "reporting_scope": record["reporting_scope"],

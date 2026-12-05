@@ -66,7 +66,7 @@ def retrieve_financial_records(
         filters["reporting_scope"] = reporting_scope
 
     if metric:
-        filters["metric"] = metric
+        filters["metric_normalized"] = metric.strip().casefold()
 
     # ChromaDB uses $and when multiple conditions exist.
     where_filter = None

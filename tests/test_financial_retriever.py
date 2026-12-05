@@ -26,6 +26,7 @@ sample_records = [
             "company": "BHEL",
             "fiscal_year": "2025-26",
             "metric": "Current ratio",
+            "metric_normalized": "current ratio",
             "reporting_scope": "not_identified",
             "record_type": "financial_ratio",
         },
@@ -43,6 +44,7 @@ sample_records = [
             "company": "BHEL",
             "fiscal_year": "2025-26",
             "metric": "Power Segment",
+            "metric_normalized": "power segment",
             "reporting_scope": "not_identified",
             "record_type": "segment_table",
         },
@@ -59,6 +61,7 @@ sample_records = [
             "company": "BHEL",
             "fiscal_year": "2024-25",
             "metric": "Current ratio",
+            "metric_normalized": "current ratio",
             "reporting_scope": "not_identified",
             "record_type": "financial_ratio",
         },
@@ -70,7 +73,13 @@ sample_records = [
 # 2. FAKE EMBEDDING
 # ---------------------------------------------------------
 
-def fake_embed_query(query):
+def fake_embed_query(query: str) -> list[float]:
+    """
+    Generate a dummy 384-dimensional embedding for testing.
+
+    This avoids loading the real embedding model during
+    unit tests.
+    """
 
     return [0.1] * 384
 
@@ -80,23 +89,25 @@ def fake_embed_query(query):
 # ---------------------------------------------------------
 
 @pytest.fixture
-def financial_collection(
-    tmp_path,
-    monkeypatch,
-):
+def financial_collection(tmp_path, monkeypatch):
+    """
+    Create an isolated temporary ChromaDB collection.
 
-    # Use a separate temporary ChromaDB database.
+    Each test receives its own temporary database.
+    """
+
     collection = (
         financial_retriever
         .get_financial_collection(tmp_path)
     )
 
-    # Insert predictable test embeddings.
+    # Prepare embeddings for sample financial records.
     embeddings = [
-        [0.1] * 384
+        fake_embed_query(record["document"])
         for record in sample_records
     ]
 
+    # Insert sample records into ChromaDB.
     collection.add(
         ids=[
             record["id"]
@@ -113,16 +124,14 @@ def financial_collection(
         embeddings=embeddings,
     )
 
-    # Mock query embedding.
+    # Replace the real embedding function during testing.
     monkeypatch.setattr(
         financial_retriever,
         "embed_query",
         fake_embed_query,
     )
 
-    # IMPORTANT:
-    # Make the retriever use the temporary collection,
-    # not the real persistent ChromaDB collection.
+    # Ensure retrieval uses the temporary collection.
     def get_test_collection(*args, **kwargs):
         return collection
 
@@ -139,9 +148,7 @@ def financial_collection(
 # 4. TEST BASIC FINANCIAL RETRIEVAL
 # ---------------------------------------------------------
 
-def test_retrieve_financial_records(
-    financial_collection,
-):
+def test_retrieve_financial_records(financial_collection):
 
     results = retrieve_financial_records(
         query="BHEL financial metrics",
@@ -149,11 +156,8 @@ def test_retrieve_financial_records(
     )
 
     assert len(results) == 2
-
     assert "content" in results[0]
-
     assert "metadata" in results[0]
-
     assert "distance" in results[0]
 
 
@@ -161,9 +165,7 @@ def test_retrieve_financial_records(
 # 5. TEST COMPANY FILTER
 # ---------------------------------------------------------
 
-def test_company_filter(
-    financial_collection,
-):
+def test_company_filter(financial_collection):
 
     results = retrieve_financial_records(
         query="BHEL current ratio",
@@ -174,20 +176,14 @@ def test_company_filter(
     assert len(results) == 3
 
     for result in results:
-
-        assert (
-            result["metadata"]["company"]
-            == "BHEL"
-        )
+        assert result["metadata"]["company"] == "BHEL"
 
 
 # ---------------------------------------------------------
 # 6. TEST FISCAL YEAR FILTER
 # ---------------------------------------------------------
 
-def test_fiscal_year_filter(
-    financial_collection,
-):
+def test_fiscal_year_filter(financial_collection):
 
     results = retrieve_financial_records(
         query="BHEL current ratio",
@@ -198,20 +194,14 @@ def test_fiscal_year_filter(
     assert len(results) == 2
 
     for result in results:
-
-        assert (
-            result["metadata"]["fiscal_year"]
-            == "2025-26"
-        )
+        assert result["metadata"]["fiscal_year"] == "2025-26"
 
 
 # ---------------------------------------------------------
 # 7. TEST METRIC FILTER
 # ---------------------------------------------------------
 
-def test_metric_filter(
-    financial_collection,
-):
+def test_metric_filter(financial_collection):
 
     results = retrieve_financial_records(
         query="current ratio",
@@ -222,20 +212,14 @@ def test_metric_filter(
     assert len(results) == 2
 
     for result in results:
-
-        assert (
-            result["metadata"]["metric"]
-            == "Current ratio"
-        )
+        assert result["metadata"]["metric"] == "Current ratio"
 
 
 # ---------------------------------------------------------
 # 8. TEST MULTIPLE METADATA FILTERS
 # ---------------------------------------------------------
 
-def test_multiple_metadata_filters(
-    financial_collection,
-):
+def test_multiple_metadata_filters(financial_collection):
 
     results = retrieve_financial_records(
         query="BHEL current ratio",
@@ -247,24 +231,16 @@ def test_multiple_metadata_filters(
 
     assert len(results) == 1
 
-    assert (
-        results[0]["metadata"]["metric"]
-        == "Current ratio"
-    )
+    assert results[0]["metadata"]["metric"] == "Current ratio"
 
-    assert (
-        results[0]["metadata"]["fiscal_year"]
-        == "2025-26"
-    )
+    assert results[0]["metadata"]["fiscal_year"] == "2025-26"
 
 
 # ---------------------------------------------------------
 # 9. TEST REPORTING SCOPE FILTER
 # ---------------------------------------------------------
 
-def test_reporting_scope_filter(
-    financial_collection,
-):
+def test_reporting_scope_filter(financial_collection):
 
     results = retrieve_financial_records(
         query="BHEL current ratio",
@@ -276,26 +252,55 @@ def test_reporting_scope_filter(
 
 
 # ---------------------------------------------------------
-# 10. TEST EMPTY QUERY
+# 10. TEST CASE-INSENSITIVE METRIC FILTER
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "metric_value",
+    [
+        "Current ratio",
+        "current ratio",
+        "CURRENT RATIO",
+        "CuRrEnT RaTiO",
+        " current ratio ",
+    ],
+)
+def test_metric_filter_case_insensitive(
+    financial_collection,
+    metric_value,
+):
+
+    results = retrieve_financial_records(
+        query="current ratio",
+        metric=metric_value,
+        top_k=5,
+    )
+
+    assert len(results) == 2
+
+    for result in results:
+        assert result["metadata"]["metric_normalized"] == "current ratio"
+
+
+# ---------------------------------------------------------
+# 11. TEST EMPTY QUERY
 # ---------------------------------------------------------
 
 def test_empty_query():
 
     with pytest.raises(ValueError):
-
         retrieve_financial_records(
             query="",
         )
 
 
 # ---------------------------------------------------------
-# 11. TEST INVALID TOP K
+# 12. TEST INVALID TOP K
 # ---------------------------------------------------------
 
 def test_invalid_top_k():
 
     with pytest.raises(ValueError):
-
         retrieve_financial_records(
             query="BHEL current ratio",
             top_k=0,
@@ -303,29 +308,25 @@ def test_invalid_top_k():
 
 
 # ---------------------------------------------------------
-# 12. TEST EMPTY COLLECTION
+# 13. TEST EMPTY COLLECTION
 # ---------------------------------------------------------
 
+def test_empty_collection(tmp_path, monkeypatch):
 
-def test_empty_collection(
-    tmp_path,
-    monkeypatch,
-):
-
-    # Create a separate empty ChromaDB collection.
+    # Create a separate empty temporary collection.
     collection = (
         financial_retriever
         .get_financial_collection(tmp_path)
     )
 
-    # Mock query embedding.
+    # Replace the real embedding function.
     monkeypatch.setattr(
         financial_retriever,
         "embed_query",
         fake_embed_query,
     )
 
-    # Ensure retrieval uses this empty collection.
+    # Route retrieval to the empty collection.
     def get_empty_collection(*args, **kwargs):
         return collection
 
