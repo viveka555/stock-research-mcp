@@ -17,3 +17,6 @@ data/chroma_db/
 .env
 .env.*
 !.env.example
+
+scripts/evaluate_financial_retrieval.py
+test_financial_classifier_debug.py

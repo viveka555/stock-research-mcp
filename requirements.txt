@@ -1,5 +1,10 @@
-
-fastmcp
-yfinance
-pandas
-numpy
+# Direct dependencies declared in pyproject.toml
+fastmcp>=4.2.6
+yfinance>=1.8.0
+pandas>=2.0.0
+pytest>=9.2.0
+sentence-transformers>=6.3.0
+chromadb>=1.5.9
+pypdf>=7.2.0
+langchain-text-splitters>=1.2.0
+pdfplumber>=0.11.11

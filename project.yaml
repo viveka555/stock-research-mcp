@@ -1,0 +1,340 @@
+# Project Specification & Architecture Manifest for stock-research-mcp
+schema_version: "1.0"
+
+project:
+  name: stock-research-mcp
+  display_name: Institutional Stock Research MCP
+  version: "0.1.0"
+  description: Stock Research MCP Server
+  language: Python
+  python_requires: ">=3.13"
+  python_version_pin: "3.13"
+  package_manager: uv
+  build_system:
+    backend: uv_build
+    requires:
+      - "uv_build>=0.12.10,<0.13.0"
+    module_name: stock_research
+    module_root: src
+  entrypoints:
+    cli_script:
+      stock-research-mcp: "stock_research.server:main"
+    module: "python -m stock_research.server"
+
+dependencies:
+  runtime:
+    - name: fastmcp
+      spec: ">=4.2.6"
+      purpose: MCP server framework and tool registration
+    - name: yfinance
+      spec: ">=1.8.0"
+      purpose: Market data, historical prices, financial statements, and news
+    - name: pandas
+      spec: ">=2.0.0"
+      purpose: Tabular data processing and technical indicator calculations
+    - name: sentence-transformers
+      spec: ">=6.3.0"
+      purpose: Local BGE embeddings generation
+    - name: chromadb
+      spec: ">=1.5.9"
+      purpose: Persistent vector database storage and cosine similarity search
+    - name: pypdf
+      spec: ">=7.2.0"
+      purpose: Page-level PDF text extraction for narrative documents
+    - name: langchain-text-splitters
+      spec: ">=1.2.0"
+      purpose: Recursive character text chunking
+    - name: pdfplumber
+      spec: ">=0.11.11"
+      purpose: Structured table extraction from annual-report PDFs
+  testing:
+    - name: pytest
+      spec: ">=9.2.0"
+      purpose: Unit and integration test runner
+
+mcp_server:
+  server_name: "Stock Research Server"
+  instance_module: src/stock_research/mcp_instance.py
+  entrypoint_module: src/stock_research/server.py
+  tools_module: src/stock_research/tools.py
+  error_schema:
+    shape:
+      - symbol
+      - status
+      - error.code
+      - error.message
+      - error.retryable
+    error_codes:
+      - INVALID_INPUT
+      - DATA_UNAVAILABLE
+      - DATA_FETCH_FAILED
+      - CALCULATION_FAILED
+      - FINANCIAL_RETRIEVAL_FAILED
+  tools:
+    - name: get_stock_info
+      source: yfinance
+      description: Fetch basic company and market information.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+      returns:
+        - company_information
+        - price_information
+    - name: get_historical_stock_data
+      source: yfinance
+      description: Fetch historical stock market data.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+        - name: period
+          type: str
+          required: false
+          default: "1y"
+        - name: interval
+          type: str
+          required: false
+          default: "1d"
+      returns:
+        - total_records
+        - historical_data
+    - name: get_stock_financials
+      source: yfinance
+      description: Fetch income statement, balance sheet, and cash flow data.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+      returns:
+        - financials.income_statement
+        - financials.balance_sheet
+        - financials.cash_flow
+    - name: get_stock_news
+      source: yfinance
+      description: Fetch recent news articles for a stock.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+      returns:
+        - total_news
+        - news
+    - name: calculate_technical_indicators
+      source: yfinance + pandas
+      description: Calculate SMA, EMA, RSI, and MACD for a stock.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+        - name: period
+          type: str
+          required: false
+          default: "6mo"
+      indicators:
+        - SMA_20
+        - SMA_50
+        - EMA_20
+        - RSI_14
+        - MACD
+        - MACD_signal
+        - MACD_histogram
+    - name: get_stock_analysis
+      source: yfinance + pandas
+      description: Fetch combined company information, price information, and technical indicators using shared 6mo/1d historical data.
+      parameters:
+        - name: symbol
+          type: str
+          required: true
+      returns:
+        - company_information
+        - price_information
+        - technical_indicators
+        - retrieved_at_utc
+        - warnings
+    - name: search_financial_records
+      source: financial_rag
+      description: Search annual-report financial records using semantic retrieval and metadata filters.
+      parameters:
+        - name: query
+          type: str
+          required: true
+        - name: top_k
+          type: int
+          required: false
+          default: 5
+        - name: company
+          type: "str | None"
+          required: false
+          default: null
+        - name: fiscal_year
+          type: "str | None"
+          required: false
+          default: null
+        - name: reporting_scope
+          type: "str | None"
+          required: false
+          default: null
+        - name: metric
+          type: "str | None"
+          required: false
+          default: null
+      returns:
+        - query
+        - filters
+        - total_records
+        - records
+
+rag:
+  embeddings:
+    module: src/stock_research/rag/embeddings.py
+    model_name: "BAAI/bge-small-en-v1.5"
+    device: cpu
+    lazy_loaded: true
+    normalize_embeddings: true
+    document_batch_size: 32
+    query_instruction_prefix: "Represent this sentence for searching relevant passages: "
+
+  vector_database:
+    engine: chromadb
+    client_type: PersistentClient
+    persist_directory: data/chroma_db
+    distance_metric: cosine
+    upsert_batch_size: 100
+
+  pipelines:
+    financial_records:
+      status: active_and_exposed_via_mcp
+      mcp_tool: search_financial_records
+      collection_name: stock_research_financial_records
+      modules:
+        table_normalizer: src/stock_research/rag/financial_table_normalizer.py
+        record_builder: src/stock_research/rag/financial_record_builder.py
+        schema: src/stock_research/rag/financial_schema.py
+        vector_store: src/stock_research/rag/financial_vector_store.py
+        retriever: src/stock_research/rag/financial_retriever.py
+      extraction:
+        library: pdfplumber
+        expected_min_columns: 8
+        recognized_section_prefixes:
+          - XIII
+          - XIV
+          - XV
+      record_schema:
+        version: "1.0"
+        id_strategy: "financial_<sha256(company, source, page, table_id, section, subsection, metric)>"
+        valid_reporting_scopes:
+          - consolidated
+          - standalone
+          - not_identified
+        valid_scope_inferences:
+          - probable_consolidated
+          - probable_standalone
+          - unknown
+        valid_units:
+          - INR
+          - INR_THOUSAND
+          - INR_LAKH
+          - INR_CRORE
+          - INR_MILLION
+          - INR_BILLION
+          - PERCENTAGE
+          - RATIO
+          - DAYS
+          - TIMES
+          - PER_SHARE
+          - NOT_SPECIFIED
+        valid_record_types:
+          - financial_table
+          - segment_table
+          - financial_ratio
+          - financial_statement
+          - narrative
+        metadata_filters:
+          - company
+          - fiscal_year
+          - reporting_scope
+          - metric_normalized
+
+    narrative_documents:
+      status: implemented_not_exposed_via_mcp
+      collection_name: stock_research_documents
+      modules:
+        document_loader: src/stock_research/rag/document_loader.py
+        chunker: src/stock_research/rag/chunker.py
+        vector_store: src/stock_research/rag/vector_store.py
+        retriever: src/stock_research/rag/retriever.py
+      extraction:
+        library: pypdf
+        unit: page
+      chunking:
+        splitter: RecursiveCharacterTextSplitter
+        chunk_size: 2500
+        chunk_overlap: 400
+        add_start_index: true
+      id_strategy: "{company}_{fiscal_year}_{source}_page{page}_chunk{chunk_index}"
+
+scripts:
+  - path: scripts/ingest_bhel_financial_records.py
+    purpose: Extract, normalize, validate, and upsert BHEL annual-report table records into ChromaDB.
+    configuration:
+      company: BHEL
+      fiscal_year: "2025-26"
+      pdf_path: data/raw/BHEL/Annual_Report2025-26.pdf
+      target_page: 333
+      table_id: BHEL_AR_2025_26_PAGE_333_TABLE_1
+      requires_confirmation_phrase: "INGEST BHEL FINANCIAL RECORDS"
+      verifies_narrative_collection_unchanged: true
+  - path: scripts/evaluate_financial_retrieval.py
+    purpose: Run a 5-query smoke test evaluating Hit Rate@5 and MRR against the financial collection.
+    configuration:
+      company: BHEL
+      fiscal_year: "2025-26"
+      top_k: 5
+      query_count: 5
+      metrics:
+        - "Hit Rate @ 5"
+        - "Mean Reciprocal Rank (MRR)"
+
+data_storage:
+  raw_documents_dir: data/raw
+  sample_document: data/raw/BHEL/Annual_Report2025-26.pdf
+  chroma_persist_dir: data/chroma_db
+  gitignored_paths:
+    - __pycache__/
+    - .venv/
+    - data/raw/
+    - data/chroma_db/
+    - .env
+    - .env.*
+
+tests:
+  runner: pytest
+  directory: tests
+  files:
+    - tests/test_chunker.py
+    - tests/test_document_loader.py
+    - tests/test_embeddings.py
+    - tests/test_financial_classifier_debug.py
+    - tests/test_financial_page_classifier.py
+    - tests/test_financial_pipeline.py
+    - tests/test_financial_record_builder.py
+    - tests/test_financial_retriever.py
+    - tests/test_financial_schema.py
+    - tests/test_financial_table_extraction.py
+    - tests/test_financial_table_normalization.py
+    - tests/test_financial_vector_store.py
+    - tests/test_page_333_scope.py
+    - tests/test_page_333_tables.py
+    - tests/test_pdfplumber_extraction.py
+    - tests/test_retriever.py
+    - tests/test_stock_analysis.py
+    - tests/test_stock_analysis_corrected.py
+    - tests/test_target_page_inspection.py
+    - tests/test_vector_store.py
+
+observations:
+  - "README.md is empty (0 bytes); project documentation resides in 'README .md' (contains a space before .md)."
+  - "src/stock_research/__init__.py and src/stock_research/rag/__init__.py contain placeholder main() functions."
+  - "Narrative RAG pipeline (stock_research_documents) is implemented in src/stock_research/rag/ but not currently wired to an MCP tool."
+  - "scripts/ingest_bhel_financial_records.py assumes the narrative collection 'stock_research_documents' already exists in ChromaDB when checking counts."
